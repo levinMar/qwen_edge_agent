@@ -36,7 +36,7 @@ The inference pipeline is implemented in [`inference.py`](file:///c:/Users/Admin
 ```
 
 ### Constrained Taxonomy (`constrained_diagnose`)
-* **How it works**: Prompts Qwen3.8-Max to pick from `BLIGHT`, `PEST_INFESTATION`, `NUTRIENT_DEFICIENCY`, `FUNGAL_INFECTION`, `VIRAL_INFECTION`, `WATER_STRESS`, or `HEALTHY` and return a JSON object with `issue_type`, `severity`, `confidence`, and `description`.
+* **How it works**: Prompts Qwen3.8-Max to pick from `ISSUE_UNKNOWN` (healthy / no visible issue), `BLIGHT`, `PEST_INFESTATION`, `NUTRIENT_DEFICIENCY`, `FUNGAL_INFECTION`, `VIRAL_INFECTION`, `WATER_STRESS`, or `OTHER` and return a JSON object with `issue_type`, `severity`, `confidence`, and `description`.
 * **Why constrained**: Zero post-processing needed, direct JSON deserialization into proto, no keyword mapping ambiguity — safe for real-time hardware actuation triggers.
 * **Resilience**: The parser strips markdown code fences (` ```json `) so the model never breaks parsing even when it wraps its output.
 
@@ -51,9 +51,15 @@ qwen_edge_agents/
 ├── inference.py            # Constrained inference engine calling Qwen3.8-Max multimodal API
 ├── actuator_rules.py       # Rules engine mapping (IssueType, Severity) → chemical/dosage/nozzle
 ├── simulated_sprayer_bot.py# Hardware simulation bot receiving location-aware Protobuf EdgeCommands
+├── obstacle_replanner.py   # Dynamic obstacle replanning & local costmap inflation simulation
+├── agent_tools.py          # AI Agent Tool Calling interface (OpenAI/Qwen function specs)
 ├── main.py                 # FastAPI microservice: /health, /diagnose, /dispatch
 ├── compare.py              # Constrained inference batch test runner across image set
 ├── test_main.py            # Unit test suite: endpoints, rules engine, hardware dispatch
+├── test_agent_tools.py     # Unit test suite: agent tool schemas, telemetry, dispatch
+├── firmware/               # Physical embedded rover firmware
+│   └── esp32_smart_rover_01/
+│       └── esp32_smart_rover_01.ino # C++ RTK autonomous navigation & actuation firmware
 └── test_images/            # Sample leaf dataset for edge testing
 ```
 
@@ -72,14 +78,15 @@ Runs constrained taxonomy inference on an uploaded image file or local image pat
 ### 3. `POST /dispatch` (Full Hardware Execution)
 Receives image + scout agrover GPS location metadata (`latitude`, `longitude`, `zone_id`, `row_id`), runs Qwen3.8-Max diagnosis, evaluates chemical/dosage actuation rules, packages location-aware Protobuf, and dispatches to the spraying bot.
 
+---
 
-
-## 🤖 Hardware Integration Flow
+## 🤖 Hardware Integration & Autonomous Execution Flow
 
 ```
-ESP32-CAM (Scout Agrover) ───> Raspberry Pi (AI Edge Brain) ───> ESP32-S3 / ROS 2 (Spraying Bot)
-Captures Leaf JPEG + GPS      Runs Qwen3.8-Max + Actuator Rules  Receives Protobuf EdgeCommand
-POSTs to /dispatch            Encodes Location-Aware Proto        Navigates Zone & Activates Pump Relays
+ESP32-CAM (Scout Agrover) ───> Raspberry Pi (AI Edge Brain) ───> ESP32-S3 Rover (Smart Rover 01)
+Captures Leaf JPEG + GPS      Runs Qwen3.8-Max + Actuator Rules  Receives Protobuf / JSON EdgeCommand
+POSTs to /dispatch            Encodes Location-Aware Proto        RTK cm Navigation + DRV8833 Skid-Steer
+                              Serves Agent Tools (agent_tools.py) FreeRTOS Safety Task + Precision Spray
 ```
 
 
@@ -88,7 +95,7 @@ POSTs to /dispatch            Encodes Location-Aware Proto        Navigates Zone
 ## ⚙️ Getting Started
 
 ### Prerequisites
-- Python 3.10+
+- Python 3.12+
 - [uv](https://github.com/astral-sh/uv) (recommended) or standard `venv`
 - DashScope API Key (`DASHSCOPE_API_KEY`)
 
@@ -151,4 +158,3 @@ git commit -m "feat: evaluate bicubic vs bilinear image scaling"
 ```
 
 For full details on semantic versioning, commit formats, and submitting Pull Requests, please consult [CONTRIBUTING.md](CONTRIBUTING.md).
-

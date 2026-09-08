@@ -1,0 +1,41 @@
+# ==============================================================================
+# sdkconfig.defaults — MiRIHI Smart Rover 01 (ESP32-S3)
+#
+# These defaults are applied during `idf.py set-target esp32s3` / first build.
+# Override any value with a local sdkconfig.defaults.local (gitignored).
+# ==============================================================================
+
+# --- Target chip ---
+CONFIG_IDF_TARGET="esp32s3"
+
+# --- Chip revision / flash / PSRAM ---
+# Adjust OCT_FLASH / OCT_PSRAM if your board uses Quad (QIO) instead of Octal
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# --- CPU frequency: run both cores at 240 MHz ---
+CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240=y
+
+# --- FreeRTOS tick rate ---
+CONFIG_FREERTOS_HZ=1000
+
+# --- Enable FreeRTOS SMP (symmetric multi-processing) for dual-core use ---
+CONFIG_FREERTOS_UNICORE=n
+
+# --- UART / Serial ---
+# Serial0 (USB CDC or TX0/RX0) is used for debug and EdgeCommand input
+CONFIG_ESP_CONSOLE_UART_NUM=0
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# --- Logging ---
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# --- Disable Bluetooth to free RAM (not needed for rover) ---
+CONFIG_BT_ENABLED=n
+
+# --- Disable Classic BT ---
+CONFIG_BT_CLASSIC_ENABLED=n
+
+# --- Watchdog: lenient timeout during RTK fix acquisition ---
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=15

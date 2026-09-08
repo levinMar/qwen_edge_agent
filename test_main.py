@@ -10,6 +10,7 @@ import diagnostics_pb2
 from diagnostics_pb2 import DiagnosticData, IssueType, Severity, Status
 from main import app, build_edge_command
 from actuator_rules import determine_field_action
+from inference import constrained_diagnose
 
 
 class TestMainApi(unittest.TestCase):
@@ -58,6 +59,24 @@ class TestMainApi(unittest.TestCase):
         self.assertAlmostEqual(cmd.location.latitude, -1.286)
         self.assertEqual(cmd.field_action.treatment_chemical, "BioFungicide_Sulfur")
         self.assertEqual(cmd.field_action.dosage_ml_per_sqm, 15.0)
+
+    @patch("inference._call_qwen")
+    def test_constrained_diagnose_parses_model_json(self, mock_call_qwen):
+        """Verify constrained_diagnose strips code fences and maps enum names safely."""
+        mock_call_qwen.return_value = """```json
+{
+  "issue_type": "ISSUE_UNKNOWN",
+  "severity": "NONE",
+  "confidence": 0.99,
+  "description": "Healthy leaf with no visible disease or stress."
+}
+```"""
+
+        diag = constrained_diagnose("dummy.jpg")
+        self.assertEqual(diag.issue_type, IssueType.ISSUE_UNKNOWN)
+        self.assertEqual(diag.severity, Severity.NONE)
+        self.assertAlmostEqual(diag.confidence, 0.99)
+        self.assertIn("Healthy", diag.raw_description)
 
     @patch("main.constrained_diagnose")
     def test_dispatch_endpoint(self, mock_constrained):

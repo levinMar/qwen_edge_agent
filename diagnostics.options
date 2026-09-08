@@ -1,0 +1,5 @@
+mirihi.diagnostics.Location.zone_id max_size:16
+mirihi.diagnostics.DiagnosticData.raw_description max_size:128
+mirihi.diagnostics.FieldAction.actuator_id max_size:32
+mirihi.diagnostics.FieldAction.treatment_chemical max_size:48
+mirihi.diagnostics.EdgeCommand.source_node_id max_size:32

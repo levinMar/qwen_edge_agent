@@ -28,6 +28,7 @@ MODEL_NAME = "qwen3.8-max"
 # Human-readable names for the constrained prompt — must match the enum
 # exactly so the model's text output maps back cleanly.
 ISSUE_TYPE_NAMES = [
+    "ISSUE_UNKNOWN",
     "BLIGHT",
     "PEST_INFESTATION",
     "NUTRIENT_DEFICIENCY",
@@ -85,7 +86,8 @@ def constrained_diagnose(image_path: str) -> DiagnosticData:
     mapping, giving clean, deterministic output suitable for hardware actuation.
     """
     prompt = f"""Examine this crop leaf image for signs of disease, pest damage and infestation,
-or stress. Respond with ONLY a JSON object, no other text, in this exact form:
+or stress. Respond with ONLY a JSON object (no markdown, no code fences, no extra keys),
+in this exact form:
 
 {{
   "issue_type": "<one of: {', '.join(ISSUE_TYPE_NAMES)}>",
@@ -94,8 +96,12 @@ or stress. Respond with ONLY a JSON object, no other text, in this exact form:
   "description": "<one sentence explaining what you observed>"
 }}
 
-If you see no issue, use issue_type "OTHER" is wrong for a healthy leaf —
-in that case use severity "NONE" and describe the leaf as healthy."""
+If the leaf looks healthy with no visible issue, use:
+  issue_type = "ISSUE_UNKNOWN"
+  severity   = "NONE"
+and set description to a short "healthy leaf" statement.
+
+Use issue_type "OTHER" only when you see a real anomaly that does not match the taxonomy."""
 
     raw = _call_qwen(image_path, prompt)
 
@@ -107,6 +113,12 @@ in that case use severity "NONE" and describe the leaf as healthy."""
         parsed = json.loads(stripped)
     except json.JSONDecodeError as e:
         raise ValueError(f"Model did not return valid JSON: {raw!r}") from e
+
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Model JSON must be an object, got: {type(parsed).__name__}")
+    for k in ("issue_type", "severity", "confidence", "description"):
+        if k not in parsed:
+            raise ValueError(f"Model JSON missing required key: {k!r}. Raw={raw!r}")
 
     diagnostic = DiagnosticData()
     diagnostic.issue_type = IssueType.Value(parsed["issue_type"])
