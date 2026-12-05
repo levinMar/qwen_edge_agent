@@ -10,6 +10,7 @@ import json
 import time
 import base64
 import struct
+from binascii import crc_hqx
 from typing import Dict, Any, Optional
 from google.protobuf.json_format import MessageToDict
 
@@ -27,12 +28,7 @@ from main import build_edge_command, bot_simulator
 
 def _crc16_ccitt(payload: bytes) -> int:
     """Return CRC-16/CCITT-FALSE for the framed UART payload."""
-    crc = 0xFFFF
-    for byte in payload:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
-    return crc
+    return crc_hqx(payload, 0xFFFF)
 
 
 def build_esp32_binary_frame(payload: bytes) -> bytes:
