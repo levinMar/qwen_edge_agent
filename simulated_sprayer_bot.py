@@ -2,9 +2,10 @@
 Simulated Hardware Sprayer Bot
 Receives location-aware EdgeCommand Protobuf messages, simulates GPS/zone navigation, and triggers physical pump relays.
 """
+from threading import Lock
 import time
+
 import diagnostics_pb2
-from google.protobuf.json_format import MessageToJson
 
 
 class SimulatedSprayerBot:
@@ -16,11 +17,14 @@ class SimulatedSprayerBot:
         self.bot_id = bot_id
         self.current_zone = "BASE_STATION"
         self.pump_active = False
+        self._command_lock = Lock()
 
     def execute_command(self, edge_command_proto: diagnostics_pb2.EdgeCommand) -> dict:
-        """
-        Processes a Protobuf EdgeCommand and executes physical navigation & spraying relay logic.
-        """
+        """Simulate navigation and actuation for one command at a time per bot."""
+        with self._command_lock:
+            return self._execute_command(edge_command_proto)
+
+    def _execute_command(self, edge_command_proto: diagnostics_pb2.EdgeCommand) -> dict:
         loc = edge_command_proto.location
         action = edge_command_proto.field_action
         diag = edge_command_proto.diagnostic
@@ -52,8 +56,10 @@ class SimulatedSprayerBot:
             print(f"[QUARANTINE] ISOLATION ALERT: Marking Zone '{self.current_zone}' for quarantine.")
 
         self.pump_active = True
-        time.sleep(0.05)  # Simulate relay execution pulse
-        self.pump_active = False
+        try:
+            time.sleep(0.05)  # Simulate relay execution pulse
+        finally:
+            self.pump_active = False
 
         print(f"[SUCCESS] [{self.bot_id}] ACTUATION COMPLETE. Returning to standby.\n")
 

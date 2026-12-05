@@ -56,6 +56,12 @@ If you intend to publish/distribute this project, consider moving `requirements.
 
 The parser strips markdown code fences if the model wraps the JSON.
 
+### DashScope request timeout and retries
+
+`DASHSCOPE_REQUEST_TIMEOUT_SECONDS` sets the model HTTP request timeout in seconds and defaults to 60. The DashScope SDK handles local image uploads separately with its own timeout.
+
+Inference makes up to three attempts for connection errors, timeouts, and retryable HTTP responses such as rate limiting or temporary service failures. It uses exponential backoff with jitter between attempts.
+
 ### ESP32 Nanopb protocol
 
 The ESP32 firmware accepts these command formats on the command UART:

@@ -4,17 +4,26 @@ test_agent_tools.py — Unit tests for AI Agent Tool Calling and ESP32-S3 dispat
 
 import unittest
 import json
-from diagnostics_pb2 import EdgeCommand
-from agent_tools import build_esp32_binary_frame
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, current_thread
+from unittest.mock import patch
+
+from diagnostics_pb2 import EdgeCommand, IssueType, NozzleType, Severity
 from agent_tools import (
     AGENT_TOOL_DEFINITIONS,
+    build_esp32_binary_frame,
     execute_dispatch_tool,
     execute_telemetry_tool,
     handle_agent_tool_call,
 )
+from simulated_sprayer_bot import SimulatedSprayerBot
 
 
 class TestAgentTools(unittest.TestCase):
+
+    def test_binary_frame_uses_standard_ccitt_false_checksum(self):
+        frame = build_esp32_binary_frame(b"123456789")
+        self.assertEqual(frame, b"\xa5\x5a\x09\x00123456789\xb1\x29")
 
     def test_tool_definitions_structure(self):
         """Verify tool calling schema matches standard OpenAI/Qwen function specs."""
@@ -82,6 +91,55 @@ class TestAgentTools(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             handle_agent_tool_call("non_existent_tool", {})
+
+
+class TestSimulatedSprayerBot(unittest.TestCase):
+    @patch("simulated_sprayer_bot.time")
+    def test_overlapping_commands_keep_their_own_zone(self, mock_time):
+        bot = SimulatedSprayerBot()
+        first_pulse = Event()
+        release_first_pulse = Event()
+        second_command_started = Event()
+        second_pulse = Event()
+        first_worker = None
+
+        def simulate_pulse(_duration):
+            if current_thread() is first_worker:
+                first_pulse.set()
+                if not release_first_pulse.wait(timeout=10):
+                    raise RuntimeError("Test did not release first pulse")
+            else:
+                second_pulse.set()
+
+        mock_time.sleep.side_effect = simulate_pulse
+
+        def execute(zone):
+            nonlocal first_worker
+            command = EdgeCommand()
+            command.location.zone_id = zone
+            command.diagnostic.issue_type = IssueType.BLIGHT
+            command.diagnostic.severity = Severity.LOW
+            command.field_action.trigger_actuator = True
+            command.field_action.nozzle_setting = NozzleType.MIST
+            if zone == "ZONE-A1":
+                first_worker = current_thread()
+            else:
+                second_command_started.set()
+            return bot.execute_command(command)
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            first = workers.submit(execute, "ZONE-A1")
+            try:
+                self.assertTrue(first_pulse.wait(timeout=5))
+                second = workers.submit(execute, "ZONE-B2")
+                self.assertTrue(second_command_started.wait(timeout=5))
+                self.assertFalse(second_pulse.wait(timeout=0.2))
+                self.assertTrue(bot.pump_active)
+            finally:
+                release_first_pulse.set()
+            self.assertEqual(first.result(timeout=5)["current_zone"], "ZONE-A1")
+            self.assertEqual(second.result(timeout=5)["current_zone"], "ZONE-B2")
+            self.assertFalse(bot.pump_active)
 
 
 if __name__ == "__main__":

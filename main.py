@@ -12,8 +12,11 @@ protobuf message (diagnostics.proto), returning serialized JSON.
 """
 
 import os
-import time
+import shutil
 import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Optional
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException
 from google.protobuf.json_format import MessageToDict
@@ -83,27 +86,23 @@ def build_edge_command(
     return cmd
 
 
+@contextmanager
 def _resolve_image_file(
     file: Optional[UploadFile] = None, image_path: Optional[str] = None
-) -> tuple[str, bool]:
-    """
-    Helper to resolve target image path from uploaded file or local path string.
-    Returns (path, is_temporary_flag).
-    """
+) -> Iterator[str]:
+    """Provide a local image path and clean up any temporary upload."""
     if file and file.filename:
-        # Save upload to temporary file
         suffix = os.path.splitext(file.filename)[1] or ".jpg"
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            content = file.file.read()
-            tmp.write(content)
-            tmp_path = tmp.name
-        return tmp_path, True
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete_on_close=False) as tmp:
+            shutil.copyfileobj(file.file, tmp)
+            tmp.close()
+            yield tmp.name
     elif image_path:
         if not os.path.exists(image_path):
             raise HTTPException(
                 status_code=404, detail=f"Image path not found: {image_path}"
             )
-        return image_path, False
+        yield image_path
     else:
         raise HTTPException(
             status_code=400,
@@ -112,7 +111,7 @@ def _resolve_image_file(
 
 
 @app.get("/health")
-def health_check():
+async def health_check():
     """Health check and node status metadata."""
     return {
         "status": "online",
@@ -123,7 +122,7 @@ def health_check():
 
 
 @app.post("/diagnose")
-async def diagnose(
+def diagnose(
     file: Optional[UploadFile] = File(None),
     image_path: Optional[str] = Form(None),
 ):
@@ -131,22 +130,17 @@ async def diagnose(
     Run constrained taxonomy diagnostic inference on a leaf image.
     Returns serialized EdgeCommand protobuf.
     """
-    target_path, is_temp = _resolve_image_file(file, image_path)
-
-    try:
-        diagnostic = constrained_diagnose(target_path)
-        edge_cmd = build_edge_command(diagnostic)
-        return MessageToDict(edge_cmd, preserving_proto_field_name=True)
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        if is_temp and os.path.exists(target_path):
-            os.remove(target_path)
+    with _resolve_image_file(file, image_path) as target_path:
+        try:
+            diagnostic = constrained_diagnose(target_path)
+            edge_cmd = build_edge_command(diagnostic)
+            return MessageToDict(edge_cmd, preserving_proto_field_name=True)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @app.post("/dispatch")
-async def dispatch_hardware_action(
+def dispatch_hardware_action(
     latitude: float = Form(0.0, description="Scout GPS latitude"),
     longitude: float = Form(0.0, description="Scout GPS longitude"),
     zone_id: str = Form("ZONE-A1", description="Farm zone identifier"),
@@ -162,30 +156,21 @@ async def dispatch_hardware_action(
     4. Encodes location-aware EdgeCommand Protobuf message.
     5. Dispatches command to spraying bot hardware simulator.
     """
-    target_path, is_temp = _resolve_image_file(file, image_path)
-
-    try:
-        diagnostic = constrained_diagnose(target_path)
-
-        edge_cmd = build_edge_command(
-            diagnostic=diagnostic,
-            source_node_id="scout-agrover-01",
-            latitude=latitude,
-            longitude=longitude,
-            zone_id=zone_id,
-            row_id=row_id,
-        )
-
-        # Dispatch command to spraying bot simulator
-        bot_response = bot_simulator.execute_command(edge_cmd)
-
-        return {
-            "edge_command": MessageToDict(edge_cmd, preserving_proto_field_name=True),
-            "hardware_execution": bot_response,
-        }
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        if is_temp and os.path.exists(target_path):
-            os.remove(target_path)
+    with _resolve_image_file(file, image_path) as target_path:
+        try:
+            diagnostic = constrained_diagnose(target_path)
+            edge_cmd = build_edge_command(
+                diagnostic=diagnostic,
+                source_node_id="scout-agrover-01",
+                latitude=latitude,
+                longitude=longitude,
+                zone_id=zone_id,
+                row_id=row_id,
+            )
+            bot_response = bot_simulator.execute_command(edge_cmd)
+            return {
+                "edge_command": MessageToDict(edge_cmd, preserving_proto_field_name=True),
+                "hardware_execution": bot_response,
+            }
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e)) from e

@@ -3,6 +3,9 @@ test_main.py — Standard library unit test suite for main.py (FastAPI Edge Wrap
 """
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 
@@ -26,6 +29,55 @@ class TestMainApi(unittest.TestCase):
         self.assertEqual(data["status"], "online")
         self.assertEqual(data["node_id"], "edge-node-01")
         self.assertIn("timestamp", data)
+
+    @patch("main.constrained_diagnose")
+    def test_health_and_diagnosis_can_proceed_during_inference(self, mock_diagnose):
+        inference_started = Event()
+        release_inference = Event()
+        image_dir = Path(__file__).with_name("test_images")
+        slow_image = str(image_dir / "IMG_20241115_152228_HDR.jpg")
+        fast_image = str(image_dir / "IMG_20241115_152256_HDR.jpg")
+
+        def diagnose_image(path):
+            if path == slow_image:
+                inference_started.set()
+                if not release_inference.wait(timeout=10):
+                    raise RuntimeError("Test did not release inference")
+            return DiagnosticData()
+
+        mock_diagnose.side_effect = diagnose_image
+        with self.client as client, ThreadPoolExecutor(max_workers=3) as workers:
+            slow = workers.submit(client.post, "/diagnose", data={"image_path": slow_image})
+            try:
+                self.assertTrue(inference_started.wait(timeout=5))
+                health = workers.submit(client.get, "/health")
+                fast = workers.submit(client.post, "/diagnose", data={"image_path": fast_image})
+                self.assertEqual(health.result(timeout=5).status_code, 200)
+                self.assertEqual(fast.result(timeout=5).status_code, 200)
+                self.assertFalse(slow.done())
+            finally:
+                release_inference.set()
+            self.assertEqual(slow.result(timeout=5).status_code, 200)
+
+    @patch("main.constrained_diagnose")
+    def test_multipart_upload_is_removed_after_inference_fails(self, mock_diagnose):
+        image = b"image chunk\x00" * 100_000
+        upload_path = None
+
+        def reject_image(path):
+            nonlocal upload_path
+            upload_path = Path(path)
+            self.assertEqual(upload_path.suffix, ".png")
+            self.assertEqual(upload_path.read_bytes(), image)
+            raise RuntimeError("Inference failed")
+
+        mock_diagnose.side_effect = reject_image
+        response = self.client.post("/diagnose", files={"file": ("leaf.png", image, "image/png")})
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "Inference failed"})
+        self.assertIsNotNone(upload_path)
+        self.assertFalse(upload_path.exists())
 
     def test_actuator_rules_engine(self):
         """Verify rules engine maps IssueType + Severity to chemical & dosage."""
